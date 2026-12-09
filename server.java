@@ -64,3 +64,204 @@ public static final int PORT = 12345;
             System.err.println("[SERVER] Fatal socket error: " + e.getMessage());
         }
     }
+
+     private static void touchWebSession(String sid, String userId, String clientIp) {
+        if (sid == null || sid.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        String safeUser = (userId == null || userId.trim().isEmpty()) ? "web_user" : userId.trim();
+        if (!"server".equalsIgnoreCase(safeUser) && !safeUser.startsWith("guest-")) {
+            knownUsers.add(safeUser);
+        }
+        WebClientInfo info = activeWebClients.compute(sid, (k, existing) -> {
+            if (existing == null) {
+                return new WebClientInfo(sid, clientIp, safeUser, now);
+            }
+            existing.userId = safeUser;
+            existing.lastSeenMs = now;
+            return existing;
+        });
+        info.lastSeenMs = now;
+    }
+
+    private static int getActiveConnectionsCount() {
+        long now = System.currentTimeMillis();
+        activeWebClients.entrySet().removeIf(entry -> (now - entry.getValue().lastSeenMs) > ACTIVE_WINDOW_MS);
+
+        Set<String> activeEndpoints = new HashSet<>();
+        for (Map.Entry<String, ClientSession> e : sessions.entrySet()) {
+            if (e.getValue() != null && e.getValue().online && e.getValue().socket != null
+                    && !e.getValue().socket.isClosed()) {
+                activeEndpoints.add("sock:" + e.getKey());
+            }
+        }
+        for (ClientSession s : socketConnections.values()) {
+            if (s != null && s.online && s.socket != null && !s.socket.isClosed()) {
+                String idKey = s.authenticated ? s.userId : s.connId;
+                activeEndpoints.add("sock:" + idKey);
+            }
+        }
+        for (WebClientInfo w : activeWebClients.values()) {
+            activeEndpoints.add("web:" + w.sid);
+        }
+        return activeEndpoints.size();
+    }
+
+    private static List<String> getActiveAndKnownUsers() {
+        long now = System.currentTimeMillis();
+        activeWebClients.entrySet().removeIf(entry -> (now - entry.getValue().lastSeenMs) > ACTIVE_WINDOW_MS);
+
+        LinkedHashSet<String> list = new LinkedHashSet<>();
+        for (WebClientInfo w : activeWebClients.values()) {
+            if (w.userId != null && !w.userId.isEmpty() && registeredUsers.containsKey(w.userId)) {
+                list.add(w.userId);
+            }
+        }
+        for (Map.Entry<String, ClientSession> e : sessions.entrySet()) {
+            if (e.getValue() != null && e.getValue().online && e.getValue().socket != null && !e.getValue().socket.isClosed()) {
+                list.add(e.getKey());
+            }
+        }
+        for (String u : registeredUsers.keySet()) {
+            if (!"server".equals(u)) {
+                list.add(u);
+            }
+        }
+        for (String u : knownUsers) {
+            if (!"server".equals(u)) {
+                list.add(u);
+            }
+        }
+        return new ArrayList<>(list);
+    }
+
+    private static void authenticateSocketSession(ClientSession session, String username) {
+        String clean = username == null ? "" : username.trim();
+        if (clean.isEmpty() || !registeredUsers.containsKey(clean)) return;
+        boolean identityChanged = !session.authenticated || !clean.equals(session.userId);
+        if (session.authenticated && identityChanged) {
+            sessions.remove(session.userId, session);
+        }
+        if (identityChanged) {
+            session.lastAckSeq.set(0);
+            session.highestSentSeq.set(0);
+            session.sentSeqs.clear();
+        }
+        session.userId = clean;
+        session.authenticated = true;
+        knownUsers.add(clean);
+        registerSession(session);
+    }
+
+    public static void routeMessage(String from, String to, String body, String protocol, long sentAtMs) {
+        String cleanFrom = (from == null || from.trim().isEmpty()) ? "unknown" : from.trim();
+        String cleanTo = (to == null || to.trim().isEmpty()) ? "ALL" : to.trim();
+        if (body == null || body.isEmpty()) return;
+
+        GroupRoom targetGroup = resolveGroup(cleanTo);
+        if ((targetGroup != null || cleanTo.startsWith("GRP:"))
+                && (targetGroup == null || !targetGroup.members.contains(cleanFrom))) {
+            System.out.println("[GROUP-REJECTED] " + cleanFrom + " -> " + cleanTo);
+            return;
+        }
+
+        knownUsers.add(cleanFrom);
+        long now = System.currentTimeMillis();
+        long seq = seqCounter.incrementAndGet();
+        ChatMessage msg = new ChatMessage(seq, cleanFrom, cleanTo, body, normalizeProtocol(protocol), sentAtMs);
+        totalMessages.incrementAndGet();
+        if (sentAtMs > 0 && now >= sentAtMs) {
+            totalLatencyMs.addAndGet(Math.min(now - sentAtMs, 60_000L));
+            latencySamples.incrementAndGet();
+        }
+
+        if ("ALL".equalsIgnoreCase(cleanTo)) {
+            groupMessages.add(msg);
+            System.out.println("[ALL #" + seq + "][" + protocol + "] " + cleanFrom + " -> ALL: " + body);
+            Set<String> targets = new LinkedHashSet<>();
+            targets.addAll(sessions.keySet());
+            targets.addAll(offlineQueues.keySet());
+            targets.remove(cleanFrom);
+            for (String target : targets) deliverOrQueue(target, msg);
+        } else if (targetGroup != null) {
+            targetGroup.messages.add(msg);
+            System.out.println("[GROUP " + targetGroup.groupId + " #" + seq + "][" + protocol + "] " + cleanFrom + ": " + body);
+            for (String member : targetGroup.members) {
+                if (!member.equals(cleanFrom)) deliverOrQueue(member, msg);
+            }
+        } else {
+            knownUsers.add(cleanTo);
+            appendUserLog(cleanFrom, cleanTo, msg);
+            if (!cleanFrom.equals(cleanTo)) appendUserLog(cleanTo, cleanFrom, msg);
+            System.out.println("[PRIVATE #" + seq + "][" + protocol + "] " + cleanFrom + " -> " + cleanTo + ": " + body);
+            if (!cleanFrom.equals(cleanTo)) deliverOrQueue(cleanTo, msg);
+        }
+        saveStateFile();
+    }
+
+    private static void appendUserLog(String ownerUser, String peerUser, ChatMessage msg) {
+        String key = ownerUser + "::" + peerUser;
+        userLogs.computeIfAbsent(key, k -> Collections.synchronizedList(new ArrayList<>())).add(msg);
+    }
+
+    private static void deliverOrQueue(String targetUser, ChatMessage msg) {
+        ConcurrentLinkedQueue<ChatMessage> queue =
+                offlineQueues.computeIfAbsent(targetUser, k -> new ConcurrentLinkedQueue<>());
+        boolean exists = queue.stream().anyMatch(m -> m.seq == msg.seq);
+        if (!exists) queue.offer(msg);
+
+        ClientSession targetSession = sessions.get(targetUser);
+        if (targetSession != null && targetSession.online) flushOfflineQueue(targetSession);
+        saveStateFile();
+    }
+
+    private static void registerSession(ClientSession newSession) {
+        ClientSession previous = sessions.put(newSession.userId, newSession);
+        if (previous != null && previous != newSession && !previous.connId.equals(newSession.connId)) {
+            previous.closeQuietly();
+        }
+        offlineQueues.putIfAbsent(newSession.userId, new ConcurrentLinkedQueue<>());
+    }
+
+    private static void flushOfflineQueue(ClientSession targetSession) {
+        if (targetSession == null || !targetSession.authenticated || !targetSession.online) return;
+        ConcurrentLinkedQueue<ChatMessage> queue = offlineQueues.get(targetSession.userId);
+        if (queue == null) return;
+
+        synchronized (targetSession) {
+            List<ChatMessage> batch = new ArrayList<>(queue);
+            batch.sort(Comparator.comparingLong(m -> m.seq));
+            for (ChatMessage pending : batch) {
+                if (pending.seq <= targetSession.lastAckSeq.get()) continue;
+                if (!targetSession.sentSeqs.add(pending.seq)) continue;
+                if (!targetSession.sendFrame(pending.formatForProtocol(targetSession.protocol))) {
+                    targetSession.sentSeqs.remove(pending.seq);
+                    break;
+                }
+                targetSession.highestSentSeq.accumulateAndGet(pending.seq, Math::max);
+            }
+        }
+    }
+
+    private static void ackMessagesUpTo(String userId, long seq) {
+        if (userId == null || seq <= 0) return;
+        ClientSession session = sessions.get(userId);
+        if (session == null || !session.authenticated) return;
+        ConcurrentLinkedQueue<ChatMessage> queue = offlineQueues.get(userId);
+
+        synchronized (session) {
+            long safeSeq = Math.min(seq, session.highestSentSeq.get());
+            if (queue != null) {
+                for (ChatMessage pending : queue) {
+                    if (pending.seq <= safeSeq && !session.sentSeqs.contains(pending.seq)) {
+                        safeSeq = Math.min(safeSeq, pending.seq - 1);
+                    }
+                }
+            }
+            if (safeSeq <= session.lastAckSeq.get()) return;
+            final long acknowledgedThrough = safeSeq;
+            session.lastAckSeq.accumulateAndGet(acknowledgedThrough, Math::max);
+            session.sentSeqs.removeIf(n -> n <= acknowledgedThrough);
+            if (queue != null) queue.removeIf(m -> m.seq <= acknowledgedThrough);
+        }
+        saveStateFile();
+    }
