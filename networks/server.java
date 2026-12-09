@@ -4,15 +4,10 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.security.spec.InvalidKeySpecException;
-import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 
     
     
@@ -33,7 +28,7 @@ import javax.crypto.spec.PBEKeySpec;
     static final AtomicLong seqCounter = new AtomicLong(0);
     static final AtomicLong gidCounter = new AtomicLong(0);
     static final AtomicLong sidCounter = new AtomicLong(0);
-    private static final AtomicLong connCounter = new AtomicLong(0);
+    static final AtomicLong connCounter = new AtomicLong(0);
     static final long startTimeMs = System.currentTimeMillis();
 
     static final SecureRandom RNG = new SecureRandom();
@@ -55,7 +50,7 @@ import javax.crypto.spec.PBEKeySpec;
 
     public static void main(String[] args) {
         System.out.println("[SERVER] Starting CSEN 503 Messaging Server on port " + PORT + "...");
-        loadPersistedData();
+        UserAccount.loadPersistedData();
 
         Thread consoleThread = new Thread(() -> {
             try (Scanner scanner = new Scanner(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
@@ -153,7 +148,7 @@ import javax.crypto.spec.PBEKeySpec;
         return new ArrayList<>(list);
     }
 
-    private static void authenticateSocketSession(ClientSession session, String username) {
+    static void authenticateSocketSession(ClientSession session, String username) {
         String clean = username == null ? "" : username.trim();
         if (clean.isEmpty() || !registeredUsers.containsKey(clean)) return;
         boolean identityChanged = !session.authenticated || !clean.equals(session.userId);
@@ -176,7 +171,7 @@ import javax.crypto.spec.PBEKeySpec;
         String cleanTo = (to == null || to.trim().isEmpty()) ? "ALL" : to.trim();
         if (body == null || body.isEmpty()) return;
 
-        GroupRoom targetGroup = resolveGroup(cleanTo);
+        GroupRoom targetGroup = UserAccount.resolveGroup(cleanTo);
         if ((targetGroup != null || cleanTo.startsWith("GRP:"))
                 && (targetGroup == null || !targetGroup.members.contains(cleanFrom))) {
             System.out.println("[GROUP-REJECTED] " + cleanFrom + " -> " + cleanTo);
@@ -185,12 +180,12 @@ import javax.crypto.spec.PBEKeySpec;
 
         knownUsers.add(cleanFrom);
         long now = System.currentTimeMillis();
-        long seq = seqCounter.incrementAndGet();
-        ChatMessage msg = new ChatMessage(seq, cleanFrom, cleanTo, body, normalizeProtocol(protocol), sentAtMs);
-        totalMessages.incrementAndGet();
+        long seq = server.seqCounter.incrementAndGet();
+        ChatMessage msg = new ChatMessage(seq, cleanFrom, cleanTo, body, ClientHandler.normalizeProtocol(protocol), sentAtMs);
+        server.totalMessages.incrementAndGet();
         if (sentAtMs > 0 && now >= sentAtMs) {
-            totalLatencyMs.addAndGet(Math.min(now - sentAtMs, 60_000L));
-            latencySamples.incrementAndGet();
+            server.totalLatencyMs.addAndGet(Math.min(now - sentAtMs, 60_000L));
+            server.latencySamples.incrementAndGet();
         }
 
         if ("ALL".equalsIgnoreCase(cleanTo)) {
@@ -214,15 +209,15 @@ import javax.crypto.spec.PBEKeySpec;
             System.out.println("[PRIVATE #" + seq + "][" + protocol + "] " + cleanFrom + " -> " + cleanTo + ": " + body);
             if (!cleanFrom.equals(cleanTo)) deliverOrQueue(cleanTo, msg);
         }
-        saveStateFile();
+        UserAccount.saveStateFile();
     }
 
-    private static void appendUserLog(String ownerUser, String peerUser, ChatMessage msg) {
+    static void appendUserLog(String ownerUser, String peerUser, ChatMessage msg) {
         String key = ownerUser + "::" + peerUser;
-        userLogs.computeIfAbsent(key, k -> Collections.synchronizedList(new ArrayList<>())).add(msg);
+        server.userLogs.computeIfAbsent(key, k -> Collections.synchronizedList(new ArrayList<>())).add(msg);
     }
 
-    private static void deliverOrQueue(String targetUser, ChatMessage msg) {
+    static void deliverOrQueue(String targetUser, ChatMessage msg) {
         ConcurrentLinkedQueue<ChatMessage> queue =
                 offlineQueues.computeIfAbsent(targetUser, k -> new ConcurrentLinkedQueue<>());
         boolean exists = queue.stream().anyMatch(m -> m.seq == msg.seq);
@@ -230,10 +225,10 @@ import javax.crypto.spec.PBEKeySpec;
 
         ClientSession targetSession = sessions.get(targetUser);
         if (targetSession != null && targetSession.online) flushOfflineQueue(targetSession);
-        saveStateFile();
+        UserAccount.saveStateFile();
     }
 
-    private static void registerSession(ClientSession newSession) {
+    static void registerSession(ClientSession newSession) {
         ClientSession previous = sessions.put(newSession.userId, newSession);
         if (previous != null && previous != newSession && !previous.connId.equals(newSession.connId)) {
             previous.closeQuietly();
@@ -241,7 +236,7 @@ import javax.crypto.spec.PBEKeySpec;
         offlineQueues.putIfAbsent(newSession.userId, new ConcurrentLinkedQueue<>());
     }
 
-    private static void flushOfflineQueue(ClientSession targetSession) {
+    static void flushOfflineQueue(ClientSession targetSession) {
         if (targetSession == null || !targetSession.authenticated || !targetSession.online) return;
         ConcurrentLinkedQueue<ChatMessage> queue = offlineQueues.get(targetSession.userId);
         if (queue == null) return;
@@ -261,7 +256,7 @@ import javax.crypto.spec.PBEKeySpec;
         }
     }
 
-    private static void ackMessagesUpTo(String userId, long seq) {
+    static void ackMessagesUpTo(String userId, long seq) {
         if (userId == null || seq <= 0) return;
         ClientSession session = sessions.get(userId);
         if (session == null || !session.authenticated) return;
@@ -282,6 +277,6 @@ import javax.crypto.spec.PBEKeySpec;
             session.sentSeqs.removeIf(n -> n <= acknowledgedThrough);
             if (queue != null) queue.removeIf(m -> m.seq <= acknowledgedThrough);
         }
-        saveStateFile();
+        UserAccount.saveStateFile();
     }
 }

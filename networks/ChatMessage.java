@@ -1,18 +1,6 @@
 package networks;
 
 import java.io.*;
-import java.net.*;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
-import java.security.spec.InvalidKeySpecException;
-import java.time.Instant;
-import java.util.*;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicLong;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 public class ChatMessage implements Serializable {
         private static final long serialVersionUID = 1L;
         public final long seq;
@@ -32,18 +20,18 @@ public class ChatMessage implements Serializable {
         }
 
         public String toLineFrame() {
-            return "MSG|" + seq + "|" + escapeField(from) + "|" + escapeField(to) + "|"
-                    + escapeField(protocol) + "|" + sentAtMs + "|" + escapeField(body);
+            return "MSG|" + seq + "|" + ClientHandler.escapeField(from) + "|" + ClientHandler.escapeField(to) + "|"
+                    + ClientHandler.escapeField(protocol) + "|" + sentAtMs + "|" + ClientHandler.escapeField(body);
         }
 
         public String toJsonFrame() {
             return "{\"type\":\"MSG\""
                     + ",\"seq\":" + seq
-                    + ",\"from\":\"" + escapeJson(from) + "\""
-                    + ",\"to\":\"" + escapeJson(to) + "\""
-                    + ",\"protocol\":\"" + escapeJson(protocol) + "\""
+                    + ",\"from\":\"" + ClientHandler.escapeJson(from) + "\""
+                    + ",\"to\":\"" + ClientHandler.escapeJson(to) + "\""
+                    + ",\"protocol\":\"" + ClientHandler.escapeJson(protocol) + "\""
                     + ",\"sentAtMs\":" + sentAtMs
-                    + ",\"body\":\"" + escapeJson(body) + "\"}";
+                    + ",\"body\":\"" + ClientHandler.escapeJson(body) + "\"}";
         }
 
         public String formatForProtocol(String targetProto) {

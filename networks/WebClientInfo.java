@@ -3,16 +3,9 @@ package networks;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
-import java.security.spec.InvalidKeySpecException;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicLong;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 class WebClientInfo {
         final String sid;
         final String ip;
@@ -25,7 +18,7 @@ class WebClientInfo {
             this.userId = userId;
             this.lastSeenMs = lastSeenMs;
         }
-    }
+    
 static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOut, Socket socket) throws IOException {
         Map<String, String> headers = new LinkedHashMap<>();
         String header;
@@ -39,18 +32,18 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
         String pathAndQuery = requestParts.length >= 2 ? requestParts[1] : "/";
         String path = pathAndQuery.contains("?") ? pathAndQuery.substring(0, pathAndQuery.indexOf('?')) : pathAndQuery;
         String query = pathAndQuery.contains("?") ? pathAndQuery.substring(pathAndQuery.indexOf('?') + 1) : "";
-        Map<String, String> params = parseQueryParams(query);
+        Map<String, String> params = ClientHandler.parseQueryParams(query);
 
         if ("POST".equals(method)) {
             int contentLength = (int) Math.max(0L, Math.min(65_536L,
-                    parseLongOrDefault(headers.get("content-length"), 0L)));
+                    ClientHandler.parseLongOrDefault(headers.get("content-length"), 0L)));
             StringBuilder body = new StringBuilder(contentLength);
             for (int i = 0; i < contentLength; i++) {
                 int ch = in.read();
                 if (ch < 0) break;
                 body.append((char) ch);
             }
-            Map<String, String> bodyParams = parseQueryParams(body.toString());
+            Map<String, String> bodyParams = ClientHandler.parseQueryParams(body.toString());
             params.putAll(bodyParams);
         }
 
@@ -66,24 +59,24 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
         String clientIp = socket.getInetAddress() != null ? socket.getInetAddress().getHostAddress() : "unknown";
         String sid = cookies.get("csen_client_sid");
         if (sid == null || sid.isEmpty() || !sid.startsWith("web_")) {
-            sid = "web_" + sidCounter.incrementAndGet();
+            sid = "web_" + server.sidCounter.incrementAndGet();
         }
         String setClientSidHeader = "Set-Cookie: csen_client_sid=" + sid + "; Path=/; SameSite=Lax\r\n";
 
         String token = cookies.getOrDefault("csen_sid", "");
-        String user = webSessions.get(token);
-        Long lastSeen = webSessionLastSeen.get(token);
+        String user = server.webSessions.get(token);
+        Long lastSeen = server.webSessionLastSeen.get(token);
         long requestNow = System.currentTimeMillis();
-        if (user != null && (lastSeen == null || requestNow - lastSeen > WEB_SESSION_IDLE_TIMEOUT_MS)) {
-            webSessions.remove(token);
-            webSessionLastSeen.remove(token);
+        if (user != null && (lastSeen == null || requestNow - lastSeen > server.WEB_SESSION_IDLE_TIMEOUT_MS)) {
+            server.webSessions.remove(token);
+            server.webSessionLastSeen.remove(token);
             user = null;
             token = "";
         } else if (user != null) {
-            webSessionLastSeen.put(token, requestNow);
+            server.webSessionLastSeen.put(token, requestNow);
         }
-        boolean authenticated = user != null && registeredUsers.containsKey(user);
-        if (!authenticated) user = "guest-" + deriveStableDeviceId(socket);
+        boolean authenticated = user != null && server.registeredUsers.containsKey(user);
+        if (!authenticated) user = "guest-" + ClientHandler.deriveStableDeviceId(socket);
         String peer = params.getOrDefault("peer", "ALL").trim();
         if (peer.isEmpty()) peer = "ALL";
         String statusBanner = params.getOrDefault("status", "");
@@ -99,57 +92,57 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
             String authPass = params.getOrDefault("authPass", "");
             String result;
             if ("register".equalsIgnoreCase(action)) {
-                result = registerUser(authUser, authPass);
+                result = UserAccount.registerUser(authUser, authPass);
             } else if ("delete".equalsIgnoreCase(action)) {
                 if (!authenticated || !user.equals(authUser)) result = "ERR: Login as the account you want to delete.";
-                else result = deleteUser(user, authPass);
+                else result = UserAccount.deleteUser(user, authPass);
                 if (result.startsWith("OK:")) {
-                    webSessions.remove(token);
-                    webSessionLastSeen.remove(token);
+                    server.webSessions.remove(token);
+                    server.webSessionLastSeen.remove(token);
                     setCookieHeaders = setClientSidHeader + "Set-Cookie: csen_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict\r\n";
                     authenticated = false;
-                    user = "guest-" + deriveStableDeviceId(socket);
+                    user = "guest-" + ClientHandler.deriveStableDeviceId(socket);
                 }
             } else {
-                result = verifyLogin(authUser, authPass);
+                result = UserAccount.verifyLogin(authUser, authPass);
             }
             if (("register".equalsIgnoreCase(action) || "login".equalsIgnoreCase(action)) && result.startsWith("OK:")) {
                 if (!token.isEmpty()) {
-                    webSessions.remove(token);
-                    webSessionLastSeen.remove(token);
+                    server.webSessions.remove(token);
+                    server.webSessionLastSeen.remove(token);
                 }
                 token = createWebSession(authUser);
                 user = authUser;
                 authenticated = true;
                 setCookieHeaders = setClientSidHeader + "Set-Cookie: csen_sid=" + token + "; Path=/; HttpOnly; SameSite=Strict\r\n";
             }
-            touchWebSession(sid, user, clientIp);
-            String location = "/?peer=" + urlEncode(peer) + "&status=" + urlEncode(result);
+            server.touchWebSession(sid, user, clientIp);
+            String location = "/?peer=" + ClientHandler.urlEncode(peer) + "&status=" + ClientHandler.urlEncode(result);
             sendRedirect(rawOut, location, setCookieHeaders);
             return;
         }
 
         if ("/logout".equals(path)) {
-            activeWebClients.remove(sid);
+            server.activeWebClients.remove(sid);
             if (!token.isEmpty()) {
-                webSessions.remove(token);
-                webSessionLastSeen.remove(token);
+                server.webSessions.remove(token);
+                server.webSessionLastSeen.remove(token);
             }
-            sendRedirect(rawOut, "/?status=" + urlEncode("Logged out."),
+            sendRedirect(rawOut, "/?status=" + ClientHandler.urlEncode("Logged out."),
                     setClientSidHeader + "Set-Cookie: csen_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict\r\n");
             return;
         }
 
         if ("/heartbeat".equals(path)) {
-            touchWebSession(sid, user, clientIp);
-            byte[] bytes = ("OK:" + getActiveConnectionsCount()).getBytes(StandardCharsets.UTF_8);
+            server.touchWebSession(sid, user, clientIp);
+            byte[] bytes = ("OK:" + server.getActiveConnectionsCount()).getBytes(StandardCharsets.UTF_8);
             writeHttpResponse(rawOut, 200, "OK", "text/plain; charset=UTF-8", bytes, setCookieHeaders);
             return;
         }
 
         if ("/metrics".equals(path)) {
-            touchWebSession(sid, user, clientIp);
-            byte[] bytes = buildMetricsJson().getBytes(StandardCharsets.UTF_8);
+            server.touchWebSession(sid, user, clientIp);
+            byte[] bytes = WebClientInfo.buildMetricsJson().getBytes(StandardCharsets.UTF_8);
             writeHttpResponse(rawOut, 200, "OK", "application/json; charset=UTF-8", bytes, setCookieHeaders);
             return;
         }
@@ -159,7 +152,7 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
                 sendHttp(rawOut, 401, "Unauthorized", "text/plain; charset=UTF-8", "Login required.", "");
                 return;
             }
-            touchWebSession(sid, user, clientIp);
+            server.touchWebSession(sid, user, clientIp);
             String selectedPeer = params.getOrDefault("peer", "ALL").trim();
             List<ChatMessage> messages = getVisibleMessages(user, selectedPeer);
             if (messages == null) {
@@ -178,10 +171,10 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
         }
         if ("/send".equals(path) || "/group".equals(path)) {
             if (!authenticated) {
-                sendRedirect(rawOut, "/?status=" + urlEncode("Please login or register first."), "");
+                sendRedirect(rawOut, "/?status=" + ClientHandler.urlEncode("Please login or register first."), "");
                 return;
             }
-            touchWebSession(sid, user, clientIp);
+            server.touchWebSession(sid, user, clientIp);
         }
 
         if ("/group".equals(path)) {
@@ -193,36 +186,36 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
             if ("create".equalsIgnoreCase(op)) {
                 List<String> members = new ArrayList<>();
                 if (!membersRaw.isEmpty()) for (String item : membersRaw.split(",")) if (!item.trim().isEmpty()) members.add(item.trim());
-                String result = createGroup(user, gname, members);
+                String result = UserAccount.createGroup(user, gname, members);
                 if (result.startsWith("OK:")) { peer = result.substring(3).trim(); statusBanner = "Created group " + peer; }
                 else statusBanner = result;
             } else if ("add".equalsIgnoreCase(op)) {
-                statusBanner = addGroupMember(user, gid, target);
+                statusBanner = UserAccount.addGroupMember(user, gid, target);
             } else if ("remove".equalsIgnoreCase(op)) {
-                statusBanner = removeGroupMember(user, gid, target);
+                statusBanner = UserAccount.removeGroupMember(user, gid, target);
             } else if ("delete".equalsIgnoreCase(op)) {
-                statusBanner = deleteGroup(user, gid);
+                statusBanner = UserAccount.deleteGroup(user, gid);
                 if (statusBanner.startsWith("OK:") && gid.equals(peer)) peer = "ALL";
             }
-            sendRedirect(rawOut, "/?peer=" + urlEncode(peer) + "&status=" + urlEncode(statusBanner), setCookieHeaders);
+            sendRedirect(rawOut, "/?peer=" + ClientHandler.urlEncode(peer) + "&status=" + ClientHandler.urlEncode(statusBanner), setCookieHeaders);
             return;
         }
 
         if ("/send".equals(path)) {
             String message = params.get("msg");
-            long sentAt = parseLongOrDefault(params.get("sentAtMs"), System.currentTimeMillis());
-            if (message != null && !message.trim().isEmpty()) routeMessage(user, peer, message, "JSON_V1", sentAt);
-            sendRedirect(rawOut, "/?peer=" + urlEncode(peer), setCookieHeaders);
+        long sentAt = ClientHandler.parseLongOrDefault(params.get("sentAtMs"), System.currentTimeMillis());
+            if (message != null && !message.trim().isEmpty()) server.routeMessage(user, peer, message, "JSON_V1", sentAt);
+            sendRedirect(rawOut, "/?peer=" + ClientHandler.urlEncode(peer), setCookieHeaders);
             return;
         }
 
-        touchWebSession(sid, user, clientIp);
+        server.touchWebSession(sid, user, clientIp);
         List<ChatMessage> visibleMessages = getVisibleMessages(user, peer);
         if (visibleMessages == null) visibleMessages = Collections.emptyList();
         if (authenticated) acknowledgeWebMessages(user, visibleMessages);
 
         String chatHeading;
-        GroupRoom selectedGroup = resolveGroup(peer);
+        GroupRoom selectedGroup = UserAccount.resolveGroup(peer);
         if ("ALL".equalsIgnoreCase(peer)) {
             chatHeading = "Broadcast Chat (ALL)";
         } else if (selectedGroup != null) {
@@ -238,16 +231,16 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
                 .append("ALL".equalsIgnoreCase(peer) ? "background:#075e54;color:#fff;font-weight:bold;" : "background:#e0e0e0;color:#222;")
                 .append("'>ALL</a>");
         if (authenticated) {
-            for (GroupRoom g : getGroupsForUser(user)) {
+            for (GroupRoom g : UserAccount.getGroupsForUser(user)) {
                 boolean selected = g.groupId.equals(peer);
-                userButtonsHtml.append("<a href='/?peer=").append(urlEncode(g.groupId)).append("' style='display:inline-block;padding:4px 9px;margin:2px;border-radius:12px;font-size:12px;text-decoration:none;")
+                userButtonsHtml.append("<a href='/?peer=").append(ClientHandler.urlEncode(g.groupId)).append("' style='display:inline-block;padding:4px 9px;margin:2px;border-radius:12px;font-size:12px;text-decoration:none;")
                         .append(selected ? "background:#005f73;color:#fff;font-weight:bold;" : "background:#d8f3dc;color:#1b4332;")
                         .append("'>").append(escapeHtml(g.name)).append(" (").append(escapeHtml(g.groupId)).append(")</a>");
             }
-            for (String known : getActiveAndKnownUsers()) {
+            for (String known : server.getActiveAndKnownUsers()) {
                 if (known.equals(user)) continue;
                 boolean selected = known.equals(peer);
-                userButtonsHtml.append("<a href='/?peer=").append(urlEncode(known)).append("' style='display:inline-block;padding:4px 9px;margin:2px;border-radius:12px;font-size:12px;text-decoration:none;")
+                userButtonsHtml.append("<a href='/?peer=").append(ClientHandler.urlEncode(known)).append("' style='display:inline-block;padding:4px 9px;margin:2px;border-radius:12px;font-size:12px;text-decoration:none;")
                         .append(selected ? "background:#128c7e;color:#fff;font-weight:bold;" : "background:#e0e0e0;color:#222;")
                         .append("'>").append(escapeHtml(known)).append("</a>");
             }
@@ -297,7 +290,7 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
 
         String historyHtml = renderMessages(visibleMessages);
 
-        int activeCount = getActiveConnectionsCount();
+        int activeCount = server.getActiveConnectionsCount();
         String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1.0'>"
                 + "<title>CSEN 503 Chat</title><script>function pollStatus(){fetch('/heartbeat').catch(function(){});fetch('/metrics').then(function(r){return r.json();}).then(function(m){var el=document.getElementById('metricsBar');if(el){el.textContent='Active: '+m.activeConnections+' | Msgs: '+m.totalMessages+' | Throughput: '+m.throughputMsgPerSec+' msg/s | Avg Latency: '+m.avgLatencyMs+' ms';}}).catch(function(){});}function pollHistory(){var el=document.getElementById('chatHistory');if(!el)return;var p=new URLSearchParams(location.search).get('peer')||'ALL';fetch('/history?peer='+encodeURIComponent(p)).then(function(r){if(!r.ok)throw new Error('history unavailable');return r.text();}).then(function(h){el.innerHTML=h;el.scrollTop=el.scrollHeight;}).catch(function(){});}pollStatus();pollHistory();setInterval(pollStatus,3000);setInterval(pollHistory,2000);</script></head>"
                 + "<body style='font-family:Arial,sans-serif;margin:0;padding:15px;background:#e5ddd5;'>"
@@ -316,21 +309,21 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
                     + "<input type='hidden' id='sentAtMs' name='sentAtMs' value=''/><button type='submit' onclick=\"document.getElementById('sentAtMs').value=Date.now();\" style='padding:12px 20px;font-size:16px;background:#128c7e;color:#fff;border:none;border-radius:20px;font-weight:bold;'>Send</button></form>";
         }
         html += "<div id='metricsBar' style='max-width:500px;margin:10px auto 0 auto;font-size:12px;color:#333;background:#fff;padding:8px 12px;border-radius:8px;'>Active: " + activeCount
-                + " | Msgs: " + totalMessages.get() + " | Throughput: " + String.format(Locale.US, "%.2f msg/s", getThroughputMsgPerSec())
+                + " | Msgs: " + server.totalMessages.get() + " | Throughput: " + String.format(Locale.US, "%.2f msg/s", getThroughputMsgPerSec())
                 + " | Avg Latency: " + String.format(Locale.US, "%.1f ms", getAvgLatencyMs()) + "</div></body></html>";
         writeHttpResponse(rawOut, 200, "OK", "text/html; charset=UTF-8", html.getBytes(StandardCharsets.UTF_8), setCookieHeaders);
     }
 
     private static List<ChatMessage> getVisibleMessages(String user, String peer) {
-        GroupRoom group = resolveGroup(peer);
+        GroupRoom group = UserAccount.resolveGroup(peer);
         if ("ALL".equalsIgnoreCase(peer)) {
-            synchronized (groupMessages) { return new ArrayList<>(groupMessages); }
+            synchronized (server.groupMessages) { return new ArrayList<>(server.groupMessages); }
         }
         if (group != null) {
             if (!group.members.contains(user)) return null;
             synchronized (group.messages) { return new ArrayList<>(group.messages); }
         }
-        List<ChatMessage> log = userLogs.get(user + "::" + peer);
+        List<ChatMessage> log = server.userLogs.get(user + "::" + peer);
         if (log == null) return Collections.emptyList();
         synchronized (log) { return new ArrayList<>(log); }
     }
@@ -347,20 +340,20 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
     }
 
     private static void acknowledgeWebMessages(String user, List<ChatMessage> messages) {
-        ConcurrentLinkedQueue<ChatMessage> queue = offlineQueues.get(user);
+        ConcurrentLinkedQueue<ChatMessage> queue = server.offlineQueues.get(user);
         if (queue == null || messages.isEmpty()) return;
         Set<Long> visibleSeqs = new HashSet<>();
         for (ChatMessage message : messages) visibleSeqs.add(message.seq);
         boolean changed = queue.removeIf(message -> visibleSeqs.contains(message.seq));
-        if (changed) saveStateFile();
+        if (changed) UserAccount.saveStateFile();
     }
 
     private static String createWebSession(String username) {
         byte[] bytes = new byte[32];
-        RNG.nextBytes(bytes);
-        String token = toHex(bytes);
-        webSessions.put(token, username);
-        webSessionLastSeen.put(token, System.currentTimeMillis());
+        server.RNG.nextBytes(bytes);
+        String token = ClientHandler.toHex(bytes);
+        server.webSessions.put(token, username);
+        server.webSessionLastSeen.put(token, System.currentTimeMillis());
         return token;
     }
 
@@ -390,21 +383,21 @@ static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOu
     static String buildMetricsJson() {
         return "{"
                 + "\"timestamp\":\"" + Instant.now().toString() + "\","
-                + "\"activeConnections\":" + getActiveConnectionsCount() + ","
-                + "\"totalMessages\":" + totalMessages.get() + ","
-                + "\"totalBytes\":" + totalBytes.get() + ","
+                + "\"activeConnections\":" + server.getActiveConnectionsCount() + ","
+                + "\"totalMessages\":" + server.totalMessages.get() + ","
+                + "\"totalBytes\":" + server.totalBytes.get() + ","
                 + "\"throughputMsgPerSec\":" + String.format(Locale.US, "%.2f", getThroughputMsgPerSec()) + ","
                 + "\"avgLatencyMs\":" + String.format(Locale.US, "%.2f", getAvgLatencyMs())
                 + "}";
     }
 
     private static double getThroughputMsgPerSec() {
-        double elapsedSec = Math.max(0.1, (System.currentTimeMillis() - startTimeMs) / 1000.0);
-        return totalMessages.get() / elapsedSec;
+        double elapsedSec = Math.max(0.1, (System.currentTimeMillis() - server.startTimeMs) / 1000.0);
+        return server.totalMessages.get() / elapsedSec;
     }
     private static double getAvgLatencyMs() {
-        long samples = latencySamples.get();
-        return samples == 0 ? 0.0 : (double) totalLatencyMs.get() / samples;
+        long samples = server.latencySamples.get();
+        return samples == 0 ? 0.0 : (double) server.totalLatencyMs.get() / samples;
     }
 private static String escapeHtml(String str) {
         if (str == null) return "";
@@ -414,3 +407,4 @@ private static String escapeHtml(String str) {
                   .replace("\"", "&quot;")
                   .replace("'", "&#x27;");
     }
+}

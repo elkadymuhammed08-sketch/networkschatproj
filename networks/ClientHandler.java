@@ -3,16 +3,7 @@ package networks;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
-import java.security.spec.InvalidKeySpecException;
-import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicLong;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 class ClientHandler extends Thread {
         private final Socket socket;
         private ClientSession session;
@@ -24,7 +15,7 @@ class ClientHandler extends Thread {
 
         @Override
         public void run() {
-            final String connId = "sock_" + connCounter.incrementAndGet();
+            final String connId = "sock_" + server.connCounter.incrementAndGet();
             String initialUserId = deriveStableDeviceId(socket);
             try {
                 BufferedReader in = new BufferedReader(
@@ -37,7 +28,7 @@ class ClientHandler extends Thread {
                 if (firstLine == null) return;
 
                 if (isHttpRequestLine(firstLine)) {
-                    handleHttp(firstLine, in, rawOut, socket);
+                    WebClientInfo.handleHttp(firstLine, in, rawOut, socket);
                     return;
                 }
 
@@ -61,7 +52,7 @@ class ClientHandler extends Thread {
 
                 session = new ClientSession(connId, requestedUser, protocol, socket, out);
                 session.lastActivityMs = System.currentTimeMillis();
-                socketConnections.put(connId, session);
+                server.socketConnections.put(connId, session);
 
                 session.sendFrame("JSON_V1".equals(protocol)
                         ? "{\"type\":\"CONNECTED\",\"userId\":\"" + escapeJson(requestedUser) + "\",\"protocol\":\"" + protocol + "\",\"authRequired\":true}"
@@ -78,9 +69,9 @@ class ClientHandler extends Thread {
             } finally {
                 if (session != null) {
                     session.online = false;
-                    socketConnections.remove(session.connId, session);
+                    server.socketConnections.remove(session.connId, session);
                     if (session.authenticated) {
-                        sessions.remove(session.userId, session);
+                        server.sessions.remove(session.userId, session);
                     }
                     session.closeQuietly();
                 } else {
@@ -93,7 +84,7 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
         if (rawLine == null || rawLine.isEmpty() || sender == null) return;
         long now = System.currentTimeMillis();
         sender.lastActivityMs = now;
-        totalBytes.addAndGet(rawLine.getBytes(StandardCharsets.UTF_8).length);
+        server.totalBytes.addAndGet(rawLine.getBytes(StandardCharsets.UTF_8).length);
         String trimmed = rawLine.trim();
 
         // JSON_V1 control and message frames
@@ -104,28 +95,28 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
             }
             if ("PONG".equalsIgnoreCase(type)) return;
             if ("METRICS".equalsIgnoreCase(type)) {
-                sender.sendFrame(buildMetricsJson()); return;
+                sender.sendFrame(WebClientInfo.buildMetricsJson()); return;
             }
             if ("REGISTER".equalsIgnoreCase(type)) {
                 String u = extractJsonString(trimmed, "username");
                 String p = extractJsonString(trimmed, "password");
-                String result = registerUser(u, p);
-                if (result.startsWith("OK:")) authenticateSocketSession(sender, u);
+                String result = UserAccount.registerUser(u, p);
+                if (result.startsWith("OK:")) server.authenticateSocketSession(sender, u);
                 sender.sendFrame("{\"type\":\"AUTH_RES\",\"msg\":\"" + escapeJson(result) + "\"}");
-                if (result.startsWith("OK:")) flushOfflineQueue(sender);
+                if (result.startsWith("OK:")) server.flushOfflineQueue(sender);
                 return;
             }
             if ("LOGIN".equalsIgnoreCase(type)) {
                 String u = extractJsonString(trimmed, "username");
                 String p = extractJsonString(trimmed, "password");
-                String result = verifyLogin(u, p);
-                if (result.startsWith("OK:")) authenticateSocketSession(sender, u);
+                String result = UserAccount.verifyLogin(u, p);
+                if (result.startsWith("OK:")) server.authenticateSocketSession(sender, u);
                 sender.sendFrame("{\"type\":\"AUTH_RES\",\"msg\":\"" + escapeJson(result) + "\"}");
-                if (result.startsWith("OK:")) flushOfflineQueue(sender);
+                if (result.startsWith("OK:")) server.flushOfflineQueue(sender);
                 return;
             }
             if ("ACK".equalsIgnoreCase(type)) {
-                if (sender.authenticated) ackMessagesUpTo(sender.userId, extractJsonLong(trimmed, "seq", 0L));
+                if (sender.authenticated) server.ackMessagesUpTo(sender.userId, extractJsonLong(trimmed, "seq", 0L));
                 return;
             }
             if (!sender.authenticated) {
@@ -134,7 +125,7 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
             if ("DELETE_USER".equalsIgnoreCase(type)) {
                 String u = extractJsonString(trimmed, "username");
                 String p = extractJsonString(trimmed, "password");
-                String result = sender.userId.equals(u) ? deleteUser(u, p) : "ERR: You can only delete your own account.";
+                String result = sender.userId.equals(u) ? UserAccount.deleteUser(u, p) : "ERR: You can only delete your own account.";
                 sender.sendFrame("{\"type\":\"AUTH_RES\",\"msg\":\"" + escapeJson(result) + "\"}");
                 if (result.startsWith("OK:")) sender.closeQuietly();
                 return;
@@ -143,22 +134,22 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
                 String gName = extractJsonString(trimmed, "name");
                 String membersCsv = extractJsonString(trimmed, "members");
                 List<String> members = membersCsv == null ? Collections.emptyList() : Arrays.asList(membersCsv.split(","));
-                sender.sendFrame("{\"type\":\"GROUP_RES\",\"msg\":\"" + escapeJson(createGroup(sender.userId, gName, members)) + "\"}"); return;
+                sender.sendFrame("{\"type\":\"GROUP_RES\",\"msg\":\"" + escapeJson(UserAccount.createGroup(sender.userId, gName, members)) + "\"}"); return;
             }
             if ("ADD_MEMBER".equalsIgnoreCase(type)) {
-                sender.sendFrame("{\"type\":\"GROUP_RES\",\"msg\":\"" + escapeJson(addGroupMember(sender.userId, extractJsonString(trimmed, "groupId"), extractJsonString(trimmed, "user"))) + "\"}"); return;
+                sender.sendFrame("{\"type\":\"GROUP_RES\",\"msg\":\"" + escapeJson(UserAccount.addGroupMember(sender.userId, extractJsonString(trimmed, "groupId"), extractJsonString(trimmed, "user"))) + "\"}"); return;
             }
             if ("REMOVE_MEMBER".equalsIgnoreCase(type)) {
-                sender.sendFrame("{\"type\":\"GROUP_RES\",\"msg\":\"" + escapeJson(removeGroupMember(sender.userId, extractJsonString(trimmed, "groupId"), extractJsonString(trimmed, "user"))) + "\"}"); return;
+                sender.sendFrame("{\"type\":\"GROUP_RES\",\"msg\":\"" + escapeJson(UserAccount.removeGroupMember(sender.userId, extractJsonString(trimmed, "groupId"), extractJsonString(trimmed, "user"))) + "\"}"); return;
             }
             if ("DELETE_GROUP".equalsIgnoreCase(type)) {
-                sender.sendFrame("{\"type\":\"GROUP_RES\",\"msg\":\"" + escapeJson(deleteGroup(sender.userId, extractJsonString(trimmed, "groupId"))) + "\"}"); return;
+                sender.sendFrame("{\"type\":\"GROUP_RES\",\"msg\":\"" + escapeJson(UserAccount.deleteGroup(sender.userId, extractJsonString(trimmed, "groupId"))) + "\"}"); return;
             }
             if (type == null || "MSG".equalsIgnoreCase(type)) {
                 String body = extractJsonString(trimmed, "body");
                 if (body != null && !body.isEmpty()) {
                     String to = extractJsonString(trimmed, "to");
-                    routeMessage(sender.userId, (to == null || to.isEmpty()) ? "ALL" : to.trim(), body, "JSON_V1", extractJsonLong(trimmed, "sentAtMs", now));
+                    server.routeMessage(sender.userId, (to == null || to.isEmpty()) ? "ALL" : to.trim(), body, "JSON_V1", extractJsonLong(trimmed, "sentAtMs", now));
                 }
             }
             return;
@@ -167,23 +158,23 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
         // LINE_V1 control and message frames
         if (trimmed.startsWith("PING")) { sender.sendFrame("PONG|" + now); return; }
         if (trimmed.startsWith("PONG")) return;
-        if ("METRICS".equals(trimmed)) { sender.sendFrame("METRICS|" + escapeField(buildMetricsJson())); return; }
+        if ("METRICS".equals(trimmed)) { sender.sendFrame("METRICS|" + escapeField(WebClientInfo.buildMetricsJson())); return; }
         if (trimmed.startsWith("REGISTER|")) {
             String[] p = rawLine.split("\\|", 3);
             String u = p.length > 1 ? unescapeField(p[1]) : "";
-            String result = registerUser(u, p.length > 2 ? unescapeField(p[2]) : "");
-            if (result.startsWith("OK:")) authenticateSocketSession(sender, u);
+            String result = UserAccount.registerUser(u, p.length > 2 ? unescapeField(p[2]) : "");
+            if (result.startsWith("OK:")) server.authenticateSocketSession(sender, u);
             sender.sendFrame("AUTH|" + escapeField(result));
-            if (result.startsWith("OK:")) flushOfflineQueue(sender);
+            if (result.startsWith("OK:")) server.flushOfflineQueue(sender);
             return;
         }
         if (trimmed.startsWith("LOGIN|")) {
             String[] p = rawLine.split("\\|", 3);
             String u = p.length > 1 ? unescapeField(p[1]) : "";
-            String result = verifyLogin(u, p.length > 2 ? unescapeField(p[2]) : "");
-            if (result.startsWith("OK:")) authenticateSocketSession(sender, u);
+            String result = UserAccount.verifyLogin(u, p.length > 2 ? unescapeField(p[2]) : "");
+            if (result.startsWith("OK:")) server.authenticateSocketSession(sender, u);
             sender.sendFrame("AUTH|" + escapeField(result));
-            if (result.startsWith("OK:")) flushOfflineQueue(sender);
+            if (result.startsWith("OK:")) server.flushOfflineQueue(sender);
             return;
         }
         if (!sender.authenticated) {
@@ -191,14 +182,14 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
         }
         if (trimmed.startsWith("ACK|")) {
             String[] p = rawLine.split("\\|", -1);
-            if (p.length >= 2) ackMessagesUpTo(sender.userId, parseLongOrDefault(p[1], 0L));
+            if (p.length >= 2) server.ackMessagesUpTo(sender.userId, parseLongOrDefault(p[1], 0L));
             return;
         }
         if (trimmed.startsWith("DELETE_USER|")) {
             String[] p = rawLine.split("\\|", 3);
             String u = p.length > 1 ? unescapeField(p[1]) : "";
             String result = sender.userId.equals(u)
-                    ? deleteUser(u, p.length > 2 ? unescapeField(p[2]) : "")
+                    ? UserAccount.deleteUser(u, p.length > 2 ? unescapeField(p[2]) : "")
                     : "ERR: You can only delete your own account.";
             sender.sendFrame("AUTH|" + escapeField(result));
             if (result.startsWith("OK:")) sender.closeQuietly();
@@ -209,19 +200,19 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
             String name = p.length > 1 ? unescapeField(p[1]) : "Group";
             List<String> members = p.length > 2 && !p[2].isEmpty()
                     ? Arrays.asList(unescapeField(p[2]).split(",")) : Collections.emptyList();
-            sender.sendFrame("GROUP|" + escapeField(createGroup(sender.userId, name, members))); return;
+            sender.sendFrame("GROUP|" + escapeField(UserAccount.createGroup(sender.userId, name, members))); return;
         }
         if (trimmed.startsWith("ADD_MEMBER|")) {
             String[] p = rawLine.split("\\|", 3);
-            sender.sendFrame("GROUP|" + escapeField(addGroupMember(sender.userId, p.length > 1 ? unescapeField(p[1]) : "", p.length > 2 ? unescapeField(p[2]) : ""))); return;
+            sender.sendFrame("GROUP|" + escapeField(UserAccount.addGroupMember(sender.userId, p.length > 1 ? unescapeField(p[1]) : "", p.length > 2 ? unescapeField(p[2]) : ""))); return;
         }
         if (trimmed.startsWith("REMOVE_MEMBER|")) {
             String[] p = rawLine.split("\\|", 3);
-            sender.sendFrame("GROUP|" + escapeField(removeGroupMember(sender.userId, p.length > 1 ? unescapeField(p[1]) : "", p.length > 2 ? unescapeField(p[2]) : ""))); return;
+            sender.sendFrame("GROUP|" + escapeField(UserAccount.removeGroupMember(sender.userId, p.length > 1 ? unescapeField(p[1]) : "", p.length > 2 ? unescapeField(p[2]) : ""))); return;
         }
         if (trimmed.startsWith("DELETE_GROUP|")) {
             String[] p = rawLine.split("\\|", 2);
-            sender.sendFrame("GROUP|" + escapeField(deleteGroup(sender.userId, p.length > 1 ? unescapeField(p[1]) : ""))); return;
+            sender.sendFrame("GROUP|" + escapeField(UserAccount.deleteGroup(sender.userId, p.length > 1 ? unescapeField(p[1]) : ""))); return;
         }
         if (trimmed.startsWith("MSG|")) {
             String[] p = rawLine.split("\\|", 4);
@@ -229,11 +220,11 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
                 String to = unescapeField(p[1]).trim();
                 long sentAt = p.length == 4 ? parseLongOrDefault(p[2], now) : now;
                 String body = unescapeField(p.length == 4 ? p[3] : p[2]);
-                if (!body.isEmpty()) routeMessage(sender.userId, to.isEmpty() ? "ALL" : to, body, "LINE_V1", sentAt);
+                if (!body.isEmpty()) server.routeMessage(sender.userId, to.isEmpty() ? "ALL" : to, body, "LINE_V1", sentAt);
             }
             return;
         }
-        routeMessage(sender.userId, "ALL", rawLine, sender.protocol, now);
+        server.routeMessage(sender.userId, "ALL", rawLine, sender.protocol, now);
     }
 static boolean isHttpRequestLine(String line) {
         return line.startsWith("GET ") || line.startsWith("POST ") || line.startsWith("HEAD ") || line.startsWith("OPTIONS ");
@@ -280,6 +271,7 @@ static boolean isHttpRequestLine(String line) {
         }
     }
 
+    
     static String toHex(byte[] bytes) {
         StringBuilder sb = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) {

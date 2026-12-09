@@ -3,19 +3,12 @@ package networks;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
-import java.security.spec.InvalidKeySpecException;
-import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
-import javax.crypto.SecretKeyFactory;
-import javax.crypto.spec.PBEKeySpec;
 
 
-class ClientSession {
+public class ClientSession {
         final String connId;
         volatile String userId;
         volatile String protocol;
@@ -49,7 +42,7 @@ class ClientSession {
                     return false;
                 }
                 byte[] bytes = (frame + "\n").getBytes(StandardCharsets.UTF_8);
-                totalBytes.addAndGet(bytes.length);
+                server.totalBytes.addAndGet(bytes.length);
                 return true;
             } catch (Exception e) {
                 online = false;
