@@ -1,4 +1,23 @@
-public static final int PORT = 12345;
+package networks;
+
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.security.spec.InvalidKeySpecException;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+
+    
+    
+    public class server{
+    public static final int PORT = 12345;
     private static final long ACTIVE_WINDOW_MS = 10_000L;
     private static final long WEB_SESSION_IDLE_TIMEOUT_MS = TimeUnit.HOURS.toMillis(12);
 
@@ -8,7 +27,7 @@ public static final int PORT = 12345;
 
     // --- Telemetry & Sequence Counters ---
     private static final AtomicLong totalMessages = new AtomicLong(0);
-    private static final AtomicLong totalBytes = new AtomicLong(0);
+    static final AtomicLong totalBytes = new AtomicLong(0);
     private static final AtomicLong totalLatencyMs = new AtomicLong(0);
     private static final AtomicLong latencySamples = new AtomicLong(0);
     private static final AtomicLong seqCounter = new AtomicLong(0);
@@ -265,3 +284,4 @@ public static final int PORT = 12345;
         }
         saveStateFile();
     }
+}
