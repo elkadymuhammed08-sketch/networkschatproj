@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
-private static class WebClientInfo {
+class WebClientInfo {
         final String sid;
         final String ip;
         volatile String userId;
@@ -26,7 +26,7 @@ private static class WebClientInfo {
             this.lastSeenMs = lastSeenMs;
         }
     }
-private static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOut, Socket socket) throws IOException {
+static void handleHttp(String requestLine, BufferedReader in, OutputStream rawOut, Socket socket) throws IOException {
         Map<String, String> headers = new LinkedHashMap<>();
         String header;
         while ((header = in.readLine()) != null && !header.isEmpty()) {
@@ -386,16 +386,8 @@ private static void handleHttp(String requestLine, BufferedReader in, OutputStre
         out.write(body);
         out.flush();
     }
-```[cite: 1]
 
----
-
-### 3. Metrics & HTML Escaping Methods
-
-```java
-    // --- Metrics & Encoding Helpers ---
-
-    public static String buildMetricsJson() {
+    static String buildMetricsJson() {
         return "{"
                 + "\"timestamp\":\"" + Instant.now().toString() + "\","
                 + "\"activeConnections\":" + getActiveConnectionsCount() + ","

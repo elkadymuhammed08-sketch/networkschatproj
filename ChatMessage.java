@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
-public static class ChatMessage implements Serializable {
+public class ChatMessage implements Serializable {
         private static final long serialVersionUID = 1L;
         public final long seq;
         public final String from;

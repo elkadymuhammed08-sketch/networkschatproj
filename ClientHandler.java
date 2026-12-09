@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
-private static class ClientHandler extends Thread {
+class ClientHandler extends Thread {
         private final Socket socket;
         private ClientSession session;
 
@@ -88,7 +88,7 @@ private static class ClientHandler extends Thread {
                 }
             }
         }
-    }
+    
 private static void processIncomingSocketLine(String rawLine, ClientSession sender) {
         if (rawLine == null || rawLine.isEmpty() || sender == null) return;
         long now = System.currentTimeMillis();
@@ -235,22 +235,22 @@ private static void processIncomingSocketLine(String rawLine, ClientSession send
         }
         routeMessage(sender.userId, "ALL", rawLine, sender.protocol, now);
     }
-private static boolean isHttpRequestLine(String line) {
+static boolean isHttpRequestLine(String line) {
         return line.startsWith("GET ") || line.startsWith("POST ") || line.startsWith("HEAD ") || line.startsWith("OPTIONS ");
     }
 
-    private static String normalizeProtocol(String p) {
+    static String normalizeProtocol(String p) {
         return "JSON_V1".equalsIgnoreCase(p) ? "JSON_V1" : "LINE_V1";
     }
 
-    private static String deriveStableDeviceId(Socket s) {
+    static String deriveStableDeviceId(Socket s) {
         InetAddress addr = s.getInetAddress();
         if (addr == null) return "unknown";
         String ip = addr.getHostAddress();
         return ip.contains(".") ? "u_" + ip.substring(ip.lastIndexOf('.') + 1) : ip;
     }
 
-    private static Map<String, String> parseQueryParams(String query) {
+    static Map<String, String> parseQueryParams(String query) {
         Map<String, String> map = new LinkedHashMap<>();
         if (query == null || query.isEmpty()) return map;
         for (String pair : query.split("&")) {
@@ -264,7 +264,7 @@ private static boolean isHttpRequestLine(String line) {
         return map;
     }
 
-    private static String urlEncode(String s) {
+    static String urlEncode(String s) {
         try {
             return URLEncoder.encode(s, StandardCharsets.UTF_8.name());
         } catch (UnsupportedEncodingException e) {
@@ -280,7 +280,7 @@ private static boolean isHttpRequestLine(String line) {
         }
     }
 
-    private static String toHex(byte[] bytes) {
+    static String toHex(byte[] bytes) {
         StringBuilder sb = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) {
             sb.append(String.format("%02x", b));
@@ -288,7 +288,7 @@ private static boolean isHttpRequestLine(String line) {
         return sb.toString();
     }
 
-    private static byte[] fromHex(String hex) {
+    static byte[] fromHex(String hex) {
         if (hex == null || (hex.length() % 2) != 0) return new byte[0];
         int len = hex.length();
         byte[] out = new byte[len / 2];
@@ -301,7 +301,7 @@ private static boolean isHttpRequestLine(String line) {
         return out;
     }
 
-    private static boolean constantTimeEquals(String a, String b) {
+    static boolean constantTimeEquals(String a, String b) {
         if (a == null || b == null || a.length() != b.length()) return false;
         int diff = 0;
         for (int i = 0; i < a.length(); i++) {
@@ -310,7 +310,7 @@ private static boolean isHttpRequestLine(String line) {
         return diff == 0;
     }
 
-    private static String escapeField(String s) {
+    static String escapeField(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder(s.length() + 8);
         for (int i = 0; i < s.length(); i++) {
@@ -327,7 +327,7 @@ private static boolean isHttpRequestLine(String line) {
         return sb.toString();
     }
 
-    private static String unescapeField(String s) {
+    static String unescapeField(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
@@ -349,7 +349,7 @@ private static boolean isHttpRequestLine(String line) {
         return sb.toString();
     }
 
-    private static String escapeJson(String s) {
+    static String escapeJson(String s) {
         if (s == null) return "";
         StringBuilder sb = new StringBuilder(s.length() + 8);
         for (int i = 0; i < s.length(); i++) {
@@ -371,14 +371,14 @@ private static boolean isHttpRequestLine(String line) {
         return sb.toString();
     }
 
-    private static String extractJsonString(String json, String key) {
+    static String extractJsonString(String json, String key) {
         String raw = extractJsonRawValue(json, key);
         if (raw == null || raw.isEmpty() || raw.charAt(0) != '"') return null;
         int[] index = {0};
         return parseJsonStringToken(raw, index);
     }
 
-    private static long extractJsonLong(String json, String key, long fallback) {
+    static long extractJsonLong(String json, String key, long fallback) {
         String raw = extractJsonRawValue(json, key);
         if (raw == null) return fallback;
         try {
@@ -490,7 +490,7 @@ private static boolean isHttpRequestLine(String line) {
         return null;
     }
 
-    private static long parseLongOrDefault(String val, long fallback) {
+    static long parseLongOrDefault(String val, long fallback) {
         if (val == null) return fallback;
         try {
             return Long.parseLong(val.trim());
@@ -498,3 +498,4 @@ private static boolean isHttpRequestLine(String line) {
             return fallback;
         }
     }
+}

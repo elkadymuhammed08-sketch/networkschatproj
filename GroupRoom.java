@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 @SuppressWarnings("serial")
-    private static class GroupRoom implements Serializable {
+    class GroupRoom implements Serializable {
         private static final long serialVersionUID = 1L;
         final String groupId;
         final String name;

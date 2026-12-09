@@ -19,39 +19,39 @@ import javax.crypto.spec.PBEKeySpec;
     public class server{
     public static final int PORT = 12345;
     private static final long ACTIVE_WINDOW_MS = 10_000L;
-    private static final long WEB_SESSION_IDLE_TIMEOUT_MS = TimeUnit.HOURS.toMillis(12);
+    static final long WEB_SESSION_IDLE_TIMEOUT_MS = TimeUnit.HOURS.toMillis(12);
 
-    private static final Path DATA_DIR = Paths.get("csen503_data");
-    private static final Path USERS_FILE = DATA_DIR.resolve("users.txt");
-    private static final Path STATE_FILE = DATA_DIR.resolve("state.ser");
+    static final Path DATA_DIR = Paths.get("csen503_data");
+    static final Path USERS_FILE = DATA_DIR.resolve("users.txt");
+    static final Path STATE_FILE = DATA_DIR.resolve("state.ser");
 
     // --- Telemetry & Sequence Counters ---
-    private static final AtomicLong totalMessages = new AtomicLong(0);
+    static final AtomicLong totalMessages = new AtomicLong(0);
     static final AtomicLong totalBytes = new AtomicLong(0);
-    private static final AtomicLong totalLatencyMs = new AtomicLong(0);
-    private static final AtomicLong latencySamples = new AtomicLong(0);
-    private static final AtomicLong seqCounter = new AtomicLong(0);
-    private static final AtomicLong gidCounter = new AtomicLong(0);
-    private static final AtomicLong sidCounter = new AtomicLong(0);
+    static final AtomicLong totalLatencyMs = new AtomicLong(0);
+    static final AtomicLong latencySamples = new AtomicLong(0);
+    static final AtomicLong seqCounter = new AtomicLong(0);
+    static final AtomicLong gidCounter = new AtomicLong(0);
+    static final AtomicLong sidCounter = new AtomicLong(0);
     private static final AtomicLong connCounter = new AtomicLong(0);
-    private static final long startTimeMs = System.currentTimeMillis();
+    static final long startTimeMs = System.currentTimeMillis();
 
-    private static final SecureRandom RNG = new SecureRandom();
+    static final SecureRandom RNG = new SecureRandom();
 
     // --- Authentication & Session State ---
-    private static final ConcurrentHashMap<String, UserAccount> registeredUsers = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, String> webSessions = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, Long> webSessionLastSeen = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, WebClientInfo> activeWebClients = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, ClientSession> socketConnections = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, ClientSession> sessions = new ConcurrentHashMap<>();
-    private static final Set<String> knownUsers = ConcurrentHashMap.newKeySet();
+    static final ConcurrentHashMap<String, UserAccount> registeredUsers = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, String> webSessions = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, Long> webSessionLastSeen = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, WebClientInfo> activeWebClients = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, ClientSession> socketConnections = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, ClientSession> sessions = new ConcurrentHashMap<>();
+    static final Set<String> knownUsers = ConcurrentHashMap.newKeySet();
 
     // --- Messaging Logs, Offline Queues & Groups ---
-    private static final ConcurrentHashMap<String, List<ChatMessage>> userLogs = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, ConcurrentLinkedQueue<ChatMessage>> offlineQueues = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, GroupRoom> groups = new ConcurrentHashMap<>();
-    private static final List<ChatMessage> groupMessages = Collections.synchronizedList(new ArrayList<>());
+    static final ConcurrentHashMap<String, List<ChatMessage>> userLogs = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, ConcurrentLinkedQueue<ChatMessage>> offlineQueues = new ConcurrentHashMap<>();
+    static final ConcurrentHashMap<String, GroupRoom> groups = new ConcurrentHashMap<>();
+    static final List<ChatMessage> groupMessages = Collections.synchronizedList(new ArrayList<>());
 
     public static void main(String[] args) {
         System.out.println("[SERVER] Starting CSEN 503 Messaging Server on port " + PORT + "...");
@@ -84,7 +84,7 @@ import javax.crypto.spec.PBEKeySpec;
         }
     }
 
-     private static void touchWebSession(String sid, String userId, String clientIp) {
+     static void touchWebSession(String sid, String userId, String clientIp) {
         if (sid == null || sid.isEmpty()) return;
         long now = System.currentTimeMillis();
         String safeUser = (userId == null || userId.trim().isEmpty()) ? "web_user" : userId.trim();
@@ -102,7 +102,7 @@ import javax.crypto.spec.PBEKeySpec;
         info.lastSeenMs = now;
     }
 
-    private static int getActiveConnectionsCount() {
+    static int getActiveConnectionsCount() {
         long now = System.currentTimeMillis();
         activeWebClients.entrySet().removeIf(entry -> (now - entry.getValue().lastSeenMs) > ACTIVE_WINDOW_MS);
 
@@ -125,7 +125,7 @@ import javax.crypto.spec.PBEKeySpec;
         return activeEndpoints.size();
     }
 
-    private static List<String> getActiveAndKnownUsers() {
+    static List<String> getActiveAndKnownUsers() {
         long now = System.currentTimeMillis();
         activeWebClients.entrySet().removeIf(entry -> (now - entry.getValue().lastSeenMs) > ACTIVE_WINDOW_MS);
 

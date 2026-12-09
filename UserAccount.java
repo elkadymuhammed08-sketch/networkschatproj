@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
-private static class UserAccount {
+class UserAccount {
         final String username;
         final String saltHex;
         final String hashHex;
@@ -23,8 +23,8 @@ private static class UserAccount {
             this.saltHex = saltHex;
             this.hashHex = hashHex;
         }
-    }
-private static String registerUser(String username, String password) {
+    
+static String registerUser(String username, String password) {
         String u = username == null ? "" : username.trim();
         if (u.isEmpty() || password == null || password.isEmpty()) {
             return "ERR: Username and password are required.";
@@ -47,7 +47,7 @@ private static String registerUser(String username, String password) {
         return "OK: Registered '" + u + "'.";
     }
 
-    private static String verifyLogin(String username, String password) {
+    static String verifyLogin(String username, String password) {
         String u = username == null ? "" : username.trim();
         UserAccount acc = registeredUsers.get(u);
         if (acc == null) {
@@ -65,7 +65,7 @@ private static String registerUser(String username, String password) {
         return "OK: Logged in as '" + u + "'.";
     }
 
-    private static String deleteUser(String username, String password) {
+    static String deleteUser(String username, String password) {
         String u = username == null ? "" : username.trim();
         if (u.isEmpty() || "server".equalsIgnoreCase(u)) {
             return "ERR: Invalid username.";
@@ -133,7 +133,7 @@ private static String registerUser(String username, String password) {
 
 
 
-    private static GroupRoom resolveGroup(String idOrPrefixed) {
+    static GroupRoom resolveGroup(String idOrPrefixed) {
         if (idOrPrefixed == null) return null;
         String raw = idOrPrefixed.trim();
         if (raw.isEmpty()) return null;
@@ -145,7 +145,7 @@ private static String registerUser(String username, String password) {
         return null;
     }
 
-    private static String createGroup(String creator, String groupName, Collection<String> members) {
+    static String createGroup(String creator, String groupName, Collection<String> members) {
         String c = creator == null ? "" : creator.trim();
         if (c.isEmpty()) {
             return "ERR: Creator required.";
@@ -165,7 +165,7 @@ private static String registerUser(String username, String password) {
         return "OK:" + gid;
     }
 
-    private static String addGroupMember(String actor, String groupId, String targetUser) {
+    static String addGroupMember(String actor, String groupId, String targetUser) {
         String cleanActor = actor == null ? "" : actor.trim();
         GroupRoom room = resolveGroup(groupId);
         if (room == null) {
@@ -185,7 +185,7 @@ private static String registerUser(String username, String password) {
         return "OK: Added '" + target + "' to " + room.groupId;
     }
 
-    private static String removeGroupMember(String actor, String groupId, String targetUser) {
+    static String removeGroupMember(String actor, String groupId, String targetUser) {
         String cleanActor = actor == null ? "" : actor.trim();
         GroupRoom room = resolveGroup(groupId);
         if (room == null) {
@@ -210,7 +210,7 @@ private static String registerUser(String username, String password) {
         return "OK: Removed '" + target + "' from " + room.groupId;
     }
 
-    private static String deleteGroup(String actor, String groupId) {
+    static String deleteGroup(String actor, String groupId) {
         String cleanActor = actor == null ? "" : actor.trim();
         GroupRoom room = resolveGroup(groupId);
         if (room == null) {
@@ -249,7 +249,7 @@ private static String registerUser(String username, String password) {
         return escapeJson(unescapeField(value));
     }
 
-    private static List<GroupRoom> getGroupsForUser(String userId) {
+    static List<GroupRoom> getGroupsForUser(String userId) {
         List<GroupRoom> list = new ArrayList<>();
         for (GroupRoom g : groups.values()) {
             if (g.members.contains(userId)) {
@@ -281,7 +281,7 @@ private static String registerUser(String username, String password) {
     }
 
     @SuppressWarnings("unchecked")
-    private static synchronized void saveStateFile() {
+    static synchronized void saveStateFile() {
         try {
             Files.createDirectories(DATA_DIR);
             Path tempFile = STATE_FILE.resolveSibling(STATE_FILE.getFileName().toString() + ".tmp");
@@ -317,7 +317,7 @@ private static String registerUser(String username, String password) {
     }
 
     @SuppressWarnings("unchecked")
-    private static void loadPersistedData() {
+    static void loadPersistedData() {
         try {
             if (Files.exists(USERS_FILE)) {
                 for (String line : Files.readAllLines(USERS_FILE, StandardCharsets.UTF_8)) {
@@ -362,4 +362,4 @@ private static String registerUser(String username, String password) {
             System.err.println("[WARN] Failed loading persisted data: " + e.getMessage());
         }
     }
-
+}
